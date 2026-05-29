@@ -87,15 +87,8 @@ async function TotalMonthlyExpensesSection() {
   );
 }
 
-async function TotalMonthlyExpensesSectionDynamic() {
-  await connection();
-  return (
-    <HydrateClient
-      queryOptions={api.expense.getTotalMonthlyExpenses.queryOptions()}
-    >
-      <TotalMonthlyExpensesNumber />
-    </HydrateClient>
-  );
+function TotalMonthlyExpensesSectionDynamic() {
+  return <TotalMonthlyExpensesNumber />;
 }
 
 async function ExpensesByDayAndSubcategorySection() {
@@ -113,15 +106,10 @@ async function ExpensesByDayAndSubcategorySection() {
   );
 }
 
-async function ExpensesByDayAndSubcategorySectionDynamic() {
-  await connection();
+function ExpensesByDayAndSubcategorySectionDynamic() {
   return (
-    <HydrateClient
-      queryOptions={api.expense.getMonthlyExpensesByDayAndSubcategory.queryOptions()}
-    >
-      <div className="h-96 w-full max-w-full">
-        <ExpensesByDayAndSubcategoryChart />
-      </div>
-    </HydrateClient>
+    <div className="h-96 w-full max-w-full">
+      <ExpensesByDayAndSubcategoryChart />
+    </div>
   );
 }

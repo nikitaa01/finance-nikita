@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDateKeyLabel, getCurrentMonthBounds } from "@/lib/expense-dates";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
@@ -27,16 +28,6 @@ const compactCurrencyFormatter = new Intl.NumberFormat("es-ES", {
   maximumFractionDigits: 0,
 });
 
-const dateFormatter = new Intl.DateTimeFormat("es-ES", {
-  day: "2-digit",
-  month: "short",
-});
-
-const parseDateLabel = (value: string) => {
-  const date = new Date(`${value}T00:00:00`);
-  return Number.isNaN(date.getTime()) ? value : dateFormatter.format(date);
-};
-
 const makeConfigKey = (label: string) => {
   const base = label
     .trim()
@@ -47,11 +38,17 @@ const makeConfigKey = (label: string) => {
   return base.length > 0 ? base : "subcategory";
 };
 
+const getClientTimeZone = () =>
+  Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 export const ExpensesByDayAndSubcategoryChart = () => {
   const trpc = useTRPC();
   const isMobile = useIsMobile();
+  const timeZone = getClientTimeZone();
   const { data } = useSuspenseQuery(
-    trpc.expense.getMonthlyExpensesByDayAndSubcategory.queryOptions(),
+    trpc.expense.getMonthlyExpensesByDayAndSubcategory.queryOptions({
+      timeZone,
+    }),
   );
 
   const { chartData, chartConfig } = (() => {
@@ -80,7 +77,6 @@ export const ExpensesByDayAndSubcategoryChart = () => {
       return candidate;
     };
 
-    // Primero, recopilar todas las subcategorías y sus colores
     const allSubcategories = new Map<string, string>();
     for (const day of data) {
       for (const subcategory of day.entries) {
@@ -90,34 +86,24 @@ export const ExpensesByDayAndSubcategoryChart = () => {
       }
     }
 
-    // Crear un mapa de datos existentes por fecha (solo día del mes)
-    const dataByDay = new Map<number, (typeof data)[0]>();
+    const dataByDayKey = new Map<string, (typeof data)[0]>();
     for (const day of data) {
-      const dayOfMonth = day.date.getDate();
-      dataByDay.set(dayOfMonth, day);
+      dataByDayKey.set(day.dateKey, day);
     }
 
-    // Generar todos los días del mes actual
-    const now = new Date();
-    const year = now.getFullYear();
-    const month = now.getMonth();
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const { year, month, daysInMonth } = getCurrentMonthBounds(timeZone);
 
-    const allDaysData: Array<{
-      date: Date;
-      entries: Array<{ name: string; amount: number; color: string }>;
-    }> = [];
+    const allDaysData: Array<(typeof data)[0]> = [];
 
     for (let day = 1; day <= daysInMonth; day++) {
-      const date = new Date(year, month, day);
-      const existingDay = dataByDay.get(day);
+      const dateKey = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      const existingDay = dataByDayKey.get(dateKey);
 
       if (existingDay) {
         allDaysData.push(existingDay);
       } else {
-        // Crear entrada vacía para este día
         allDaysData.push({
-          date,
+          dateKey,
           entries: Array.from(allSubcategories.entries()).map(
             ([name, color]) => ({
               name,
@@ -131,10 +117,8 @@ export const ExpensesByDayAndSubcategoryChart = () => {
 
     const dataset = allDaysData.map((day) => {
       const entry: Record<string, string | number> = {
-        date: day.date.toLocaleDateString(undefined, {
-          day: "2-digit",
-          month: "short",
-        }),
+        date: formatDateKeyLabel(day.dateKey),
+        dateKey: day.dateKey,
       };
 
       for (const subcategory of day.entries) {
@@ -221,7 +205,6 @@ export const ExpensesByDayAndSubcategoryChart = () => {
           dataKey="date"
           tickLine={false}
           axisLine={false}
-          tickFormatter={parseDateLabel}
           interval={isMobile ? "equidistantPreserveStart" : 0}
           tick={{ fontSize: isMobile ? 10 : 12 }}
         />
@@ -235,12 +218,7 @@ export const ExpensesByDayAndSubcategoryChart = () => {
           tick={{ fontSize: isMobile ? 10 : 12 }}
         />
         <ChartTooltip
-          content={
-            <ChartTooltipContent
-              labelFormatter={(label) => parseDateLabel(String(label))}
-              formatter={tooltipFormatter}
-            />
-          }
+          content={<ChartTooltipContent formatter={tooltipFormatter} />}
         />
         <ChartLegend verticalAlign="top" content={<ChartLegendContent />} />
         {categoryKeys.map((key) => (

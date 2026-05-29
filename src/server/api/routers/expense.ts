@@ -1,8 +1,17 @@
+import {
+  getCurrentMonthBounds,
+  normalizeExpenseDate,
+  toDateKey,
+} from "@/lib/expense-dates";
 import { expense } from "@/server/db/schemas/expense";
 import { expenseSubcategory } from "@/server/db/schemas/expense-subcategory";
-import { and, eq, gte, lte, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import z from "zod";
 import { createTRPCRouter, protectedProcedure } from "../trpc";
+
+const timeZoneInput = z.object({
+  timeZone: z.string().min(1),
+});
 
 export const expenseRouter = createTRPCRouter({
   create: protectedProcedure
@@ -11,44 +20,47 @@ export const expenseRouter = createTRPCRouter({
         amount: z.number(),
         date: z.date(),
         expenseSubcategoryId: z.number(),
+        timeZone: z.string().min(1),
       }),
     )
     .mutation(async ({ ctx, input }) => {
+      const normalizedDate = normalizeExpenseDate(input.date, input.timeZone);
+
       return await ctx.db
         .insert(expense)
         .values({
           userId: ctx.session.user.id,
           amount: input.amount,
-          date: input.date,
+          date: normalizedDate,
           expenseSubcategoryId: input.expenseSubcategoryId,
         })
         .returning();
     }),
-  getTotalMonthlyExpenses: protectedProcedure.query(async ({ ctx }) => {
-    const now = new Date();
-    const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
-
-    const [totalMonthlyExpenses] = await ctx.db
-      .select({
-        total: sql<number>`sum(${expense.amount})`,
-      })
-      .from(expense)
-      .where(
-        and(
-          eq(expense.userId, ctx.session.user.id),
-          gte(expense.date, firstDay),
-          lte(expense.date, now),
-        ),
-      );
-
-    return totalMonthlyExpenses?.total ?? 0;
-  }),
-  getMonthlyExpensesByDayAndSubcategory: protectedProcedure.query(
-    async ({ ctx }) => {
-      const now = new Date();
-      const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
-
+  getTotalMonthlyExpenses: protectedProcedure
+    .input(timeZoneInput)
+    .query(async ({ ctx, input }) => {
+      const { firstDayKey, todayKey } = getCurrentMonthBounds(input.timeZone);
       const monthlyExpenses = await ctx.db
+        .select({
+          amount: expense.amount,
+          date: expense.date,
+        })
+        .from(expense)
+        .where(eq(expense.userId, ctx.session.user.id));
+
+      return monthlyExpenses
+        .filter((entry) => {
+          const dayKey = toDateKey(entry.date, input.timeZone);
+          return dayKey >= firstDayKey && dayKey <= todayKey;
+        })
+        .reduce((sum, entry) => sum + entry.amount, 0);
+    }),
+  getMonthlyExpensesByDayAndSubcategory: protectedProcedure
+    .input(timeZoneInput)
+    .query(async ({ ctx, input }) => {
+      const { firstDayKey, todayKey } = getCurrentMonthBounds(input.timeZone);
+
+      const allExpenses = await ctx.db
         .select({
           date: expense.date,
           amount: expense.amount,
@@ -60,30 +72,25 @@ export const expenseRouter = createTRPCRouter({
           expenseSubcategory,
           eq(expense.expenseSubcategoryId, expenseSubcategory.id),
         )
-        .where(
-          and(
-            eq(expense.userId, ctx.session.user.id),
-            gte(expense.date, firstDay),
-            lte(expense.date, now),
-          ),
-        );
+        .where(eq(expense.userId, ctx.session.user.id));
+
+      const monthlyExpenses = allExpenses.filter((expenseEntry) => {
+        const dayKey = toDateKey(expenseEntry.date, input.timeZone);
+        return dayKey >= firstDayKey && dayKey <= todayKey;
+      });
 
       const expensesGroupedByDay = new Map<
         string,
         {
-          date: Date;
-          timestamp: number;
           entries: Map<string, { amount: number; color: string }>;
         }
       >();
 
       for (const expenseEntry of monthlyExpenses) {
-        const dayKey = `${expenseEntry.date.getDate()} ${expenseEntry.date.toLocaleString(undefined, { month: "short" })}`;
+        const dayKey = toDateKey(expenseEntry.date, input.timeZone);
         let dayEntry = expensesGroupedByDay.get(dayKey);
         if (!dayEntry) {
           dayEntry = {
-            date: expenseEntry.date,
-            timestamp: expenseEntry.date.getTime(),
             entries: new Map(),
           };
           expensesGroupedByDay.set(dayKey, dayEntry);
@@ -99,10 +106,10 @@ export const expenseRouter = createTRPCRouter({
         });
       }
 
-      return Array.from(expensesGroupedByDay.values())
-        .sort((a, b) => a.timestamp - b.timestamp)
-        .map((entry) => ({
-          date: entry.date,
+      return Array.from(expensesGroupedByDay.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([dateKey, entry]) => ({
+          dateKey,
           entries: Array.from(entry.entries.entries()).map(
             ([name, { amount, color }]) => ({
               name,
@@ -111,6 +118,5 @@ export const expenseRouter = createTRPCRouter({
             }),
           ),
         }));
-    },
-  ),
+    }),
 });

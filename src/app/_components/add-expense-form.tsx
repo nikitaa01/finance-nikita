@@ -99,8 +99,9 @@ export const AddExpenseForm = ({
 
     onSubmit?.();
 
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     queryClient.setQueryData(
-      api.expense.getTotalMonthlyExpenses.queryKey(),
+      api.expense.getTotalMonthlyExpenses.queryKey({ timeZone }),
       (old?: number) => (old ?? 0) + amount,
     );
 
@@ -108,6 +109,7 @@ export const AddExpenseForm = ({
       amount,
       date,
       expenseSubcategoryId: subcategory.id,
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
   };
 

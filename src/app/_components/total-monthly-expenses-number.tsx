@@ -11,8 +11,9 @@ const priceFormatter = new Intl.NumberFormat("es-ES", {
 
 export const TotalMonthlyExpensesNumber = () => {
   const api = useTRPC();
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const { data: totalMonthlyExpenses } = useSuspenseQuery(
-    api.expense.getTotalMonthlyExpenses.queryOptions(),
+    api.expense.getTotalMonthlyExpenses.queryOptions({ timeZone }),
   );
   return <H1>{priceFormatter.format(totalMonthlyExpenses)}</H1>;
 };
